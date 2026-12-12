@@ -1,0 +1,293 @@
+<!doctype html>
+<!-- Project BoneStar: the Assets panel, the info panel, the attitude panel and the pie menu's
+     actions, as one page for the v4 WebVerse. index.veml shows it as an `html` entity and
+     Scripts/panels.js keeps it at the right of the view. The page reads the same fleet data the
+     world does (../fleet.js) and tells the world what was chosen by posting messages, which the
+     world receives as its "bonestar.panel" action. v4 has no way to send messages the other way,
+     so this page shows what was chosen here, not what was clicked in the 3D view. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BoneStar panel</title>
+<style>
+  :root {
+    --panel: rgba(20, 23, 33, 0.88);
+    --row: rgba(255, 255, 255, 0.06);
+    --row-hover: rgba(255, 255, 255, 0.12);
+    --selected: rgba(128, 179, 255, 0.35);
+    --grip: #80b3ff;
+    --gold: #ffc74d;
+    --places: #ffe14d;
+    --stations: #4de6ff;
+    --text: #e8ecf4;
+    --dim: #9aa3b5;
+    --bad: #ff8a7a;
+  }
+  html, body { margin: 0; background: transparent; color: var(--text);
+    font: 13px/1.35 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #root { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; }
+  .panel { background: var(--panel); border-radius: 8px; padding: 8px; display: flex; flex-direction: column;
+    gap: 4px; min-height: 0; flex: 0 0 auto; }
+  .grow { flex: 1 1 auto; overflow-y: auto; }
+  #list { max-height: 22vh; overflow-y: auto; }
+  #sel { min-height: 0; }
+  body.selecting #help { display: none; }
+  .head { display: flex; justify-content: space-between; align-items: center; font-weight: 700;
+    letter-spacing: 0.08em; color: var(--grip); cursor: pointer; user-select: none; }
+  .row { display: flex; align-items: center; gap: 6px; background: var(--row); border-radius: 5px;
+    padding: 4px 6px; cursor: pointer; user-select: none; }
+  .row:hover { background: var(--row-hover); }
+  .row.sel { background: var(--selected); }
+  .row .name { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item { margin-left: 10px; }
+  .box { font-family: ui-monospace, Consolas, monospace; color: var(--gold); padding: 0 2px; border-radius: 3px; }
+  .box:hover { background: var(--row-hover); }
+  .tabs { display: flex; gap: 4px; }
+  .tab { flex: 1; text-align: center; padding: 4px 2px; border-radius: 5px; background: var(--row); cursor: pointer; font-size: 12px; }
+  .tab.on { background: var(--selected); }
+  .btns { display: flex; flex-wrap: wrap; gap: 4px; }
+  .btn { padding: 4px 8px; border-radius: 5px; background: var(--row); cursor: pointer; user-select: none; }
+  .btn:hover { background: var(--row-hover); }
+  .btn.on { background: var(--selected); }
+  .swatch { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+  pre { margin: 0; white-space: pre-wrap; font: 11.5px/1.4 ui-monospace, Consolas, monospace; color: var(--text); }
+  .note { color: var(--dim); font-size: 11.5px; }
+  .bad { color: var(--bad); }
+  img.chart { width: 100%; border-radius: 4px; background: #0b0d12; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="panel" id="assets">
+    <div class="head" id="assets-head"><span>ASSETS</span><span id="assets-toggle">-</span></div>
+    <div id="assets-body" style="display:flex;flex-direction:column;gap:4px">
+      <div class="row" data-focus="Earth"><span class="name">Earth</span><span class="box" data-grid="Earth" title="10 deg grid">[ ]</span></div>
+      <div class="row" data-focus="Moon"><span class="name">Moon</span><span class="box" data-grid="Moon" title="10 deg grid">[ ]</span></div>
+      <div class="tabs">
+        <div class="tab on" data-tab="craft">Spacecraft</div>
+        <div class="tab" data-tab="places">Places</div>
+        <div class="tab" data-tab="stations">Ground stations</div>
+      </div>
+      <div id="list" style="display:flex;flex-direction:column;gap:3px"></div>
+      <div class="row" id="atmosphere"><span class="name">Atmosphere (G)</span><span class="box" id="atmosphere-box">[x]</span></div>
+    </div>
+  </div>
+  <div class="panel grow hidden" id="sel">
+    <div class="head"><span id="sel-title"></span><span id="sel-close" title="Close">x</span></div>
+    <div class="btns" id="sel-actions"></div>
+    <div id="sel-attitude" class="hidden">
+      <div class="note">Align vehicle (attitude mode)</div>
+      <div class="btns" id="att-modes"></div>
+    </div>
+    <pre id="sel-info"></pre>
+    <div id="sel-charts"></div>
+  </div>
+  <div class="panel note" id="help">
+    Click the view to steer: move the mouse to orbit, W / S to zoom, Esc to let go.
+    Left arrow: next spacecraft. R: Earth view. O: orbit lines. P: places. L: grid.
+    <span id="source"></span>
+  </div>
+</div>
+<script src="../fleet.js"></script>
+<script>
+"use strict";
+// Everything below reads BONESTAR_FLEET, the same data the world uses (see webverse-v4/serve.py).
+var F = typeof BONESTAR_FLEET !== "undefined" ? BONESTAR_FLEET : null;
+var BASE = typeof BONESTAR_BASE !== "undefined" ? BONESTAR_BASE : "";
+var tab = "craft", selected = null, assetsOpen = true, infoOn = true;
+var state = { grid: { Earth: false, Moon: false }, orbit: {}, layer: { places: true, stations: true },
+  atmosphere: true, mode: {}, ground: false, data: false, align: false };
+var ATT_MODES = [["sun", "Sun"], ["lvlh", "LVLH"], ["nadir", "Nadir"], ["zenith", "Zenith"],
+  ["normal", "Normal"], ["target", "Target"], ["hold", "Hold"]];
+
+function send(msg) { parent.postMessage(msg, "*"); }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function rgb(c) { return c ? "rgb(" + c.map(function (v) { return Math.round(v * 255); }).join(",") + ")" : "#ccc"; }
+
+// The fleet clock, as orbit.js ClockSeconds works it out.
+function nowT() {
+  if (!F) return 0;
+  if (F.sample) return F.generated_t + (Date.now() - loadedAt) / 1000;
+  if (!F.clock) return F.generated_t;
+  return Date.now() / 1000 - (Date.UTC(F.clock.epoch_year, 0, 1) / 1000 + F.clock.epoch_doy_s);
+}
+var loadedAt = Date.now();
+function epochMs() {
+  if (F && F.clock && !F.sample) return Date.UTC(F.clock.epoch_year, 0, 1) + F.clock.epoch_doy_s * 1000;
+  return loadedAt - (F ? F.generated_t : 0) * 1000;
+}
+function utc(t) { var d = new Date(epochMs() + t * 1000); return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
+function deg(v, p) { return (v === undefined || v === null) ? "-" : v.toFixed(p === undefined ? 3 : p) + " deg"; }
+
+function buildList() {
+  var list = document.getElementById("list");
+  list.textContent = "";
+  if (!F) { list.appendChild(el("div", "note bad", "No fleet data: is webverse-v4/serve.py running?")); return; }
+  if (tab === "craft") {
+    var all = el("div", "row"); all.appendChild(el("span", "name", "All orbit lines (O)"));
+    all.onclick = function () { send({ cmd: "orbits" }); for (var t in F.objects) state.orbit[t] = !allOn(); buildList(); };
+    list.appendChild(all);
+    Object.keys(F.objects).forEach(function (tag) {
+      var r = el("div", "row item" + (selected && selected.kind === "craft" && selected.tag === tag ? " sel" : ""));
+      var sw = el("span", "swatch"); sw.style.background = rgb(F.tracks && F.tracks[tag] && F.tracks[tag].colour);
+      r.appendChild(sw); r.appendChild(el("span", "name", (F.names && F.names[tag]) || tag));
+      if (F.tracks && F.tracks[tag]) {
+        var b = el("span", "box", state.orbit[tag] ? "[x]" : "[ ]"); b.title = "orbit line";
+        b.onclick = function (e) { e.stopPropagation(); state.orbit[tag] = !state.orbit[tag]; send({ cmd: "orbit", tag: tag }); buildList(); };
+        r.appendChild(b);
+      }
+      r.onclick = function () { select({ kind: "craft", tag: tag }); send({ cmd: "focus", tag: tag }); };
+      list.appendChild(r);
+    });
+  } else {
+    var key = tab, sites = key === "places" ? (F.places || []) : (F.ground_stations || []);
+    var show = el("div", "row"); show.appendChild(el("span", "name", key === "places" ? "Show places (P)" : "Show ground stations"));
+    var sb = el("span", "box", state.layer[key] ? "[x]" : "[ ]"); show.appendChild(sb);
+    show.onclick = function () { state.layer[key] = !state.layer[key]; send({ cmd: "layer", key: key }); buildList(); };
+    list.appendChild(show);
+    sites.forEach(function (s) {
+      var r = el("div", "row item" + (selected && selected.kind === "site" && selected.name === s.name && selected.layer === key ? " sel" : ""));
+      var sw = el("span", "swatch"); sw.style.background = key === "places" ? "var(--places)" : "var(--stations)";
+      r.appendChild(sw); r.appendChild(el("span", "name", s.name));
+      r.onclick = function () { select({ kind: "site", layer: key, name: s.name, site: s }); send({ cmd: "site", layer: key, name: s.name }); };
+      list.appendChild(r);
+    });
+    if (sites.length === 0) list.appendChild(el("div", "note", "None in the fleet data."));
+  }
+}
+function allOn() { for (var t in F.objects) if (!state.orbit[t]) return false; return true; }
+
+function select(s) {
+  selected = s; state.ground = false; state.data = false; state.align = false;
+  document.getElementById("sel").classList.remove("hidden");
+  document.body.classList.add("selecting");
+  buildList(); buildSel();
+}
+
+function buildSel() {
+  var acts = document.getElementById("sel-actions"); acts.textContent = "";
+  var title = document.getElementById("sel-title");
+  var att = document.getElementById("sel-attitude");
+  function btn(label, on, fn) { var b = el("span", "btn" + (on ? " on" : ""), label); b.onclick = fn; acts.appendChild(b); }
+  if (!selected) return;
+  if (selected.kind === "craft") {
+    title.textContent = ((F.names && F.names[selected.tag]) || selected.tag).toUpperCase();
+    btn("Show info", infoOn, function () { infoOn = !infoOn; buildSel(); });
+    btn("Show data", state.data, function () { state.data = !state.data; send({ cmd: "data" }); buildSel(); });
+    btn("Align camera", state.align, function () { state.align = !state.align; send({ cmd: "align" }); buildSel(); });
+    att.classList.remove("hidden");
+    var modes = document.getElementById("att-modes"); modes.textContent = "";
+    ATT_MODES.forEach(function (m) {
+      var cur = state.mode[selected.tag] || "hold";
+      var b = el("span", "btn" + (cur === m[0] ? " on" : ""), m[1]);
+      b.onclick = function () { state.mode[selected.tag] = m[0]; send({ cmd: "attitude", tag: selected.tag, mode: m[0] }); buildSel(); };
+      modes.appendChild(b);
+    });
+  } else {
+    title.textContent = selected.name.toUpperCase();
+    btn("Show info", infoOn, function () { infoOn = !infoOn; buildSel(); });
+    btn(state.ground ? "Back to orbit view" : "Ground view", state.ground, function () { state.ground = !state.ground; send({ cmd: "ground" }); buildSel(); });
+    att.classList.add("hidden");
+  }
+  refreshInfo();
+  buildCharts();
+}
+
+function elementsAt(tag, t) {
+  var e = F.elements && F.elements[tag];
+  if (!e || !e.rows || e.rows.length === 0) return null;
+  var best = e.rows[0];
+  for (var i = 0; i < e.rows.length; i++) if (Math.abs(e.rows[i][0] - t) < Math.abs(best[0] - t)) best = e.rows[i];
+  var out = {}; e.fields.forEach(function (f, k) { out[f] = best[k]; }); out.body = e.body; out.source = e.source;
+  return out;
+}
+
+function passLines(match, t) {
+  var lines = [];
+  (F.passes || []).filter(match).filter(function (p) { return p.los >= t; }).slice(0, 6).forEach(function (p) {
+    lines.push("  " + utc(p.aos).slice(11, 16) + "-" + utc(p.los).slice(11, 16) + "  max " + p.max_el.toFixed(1) + " deg  "
+      + (match.station ? p.name : p.station) + (p.aos <= t ? "  (now)" : ""));
+  });
+  return lines.length ? lines : ["  none left in this window"];
+}
+
+function refreshInfo() {
+  var pre = document.getElementById("sel-info");
+  if (!selected || !infoOn || !F) { pre.textContent = ""; return; }
+  var t = nowT(), L = [];
+  if (selected.kind === "craft") {
+    var tag = selected.tag, c = (F.craft && F.craft[tag]) || {}, e = elementsAt(tag, t);
+    L.push("Orbits the " + (c.body || "Earth") + "  (" + (c.source || "?") + ")");
+    if (e) {
+      L.push("Osculating elements" + (e.source ? " (" + e.source + ")" : "") + ":");
+      L.push("  SMA  " + e.sma.toFixed(3) + " km     ECC " + e.ecc.toFixed(6));
+      L.push("  INC  " + deg(e.inc) + "     RAAN " + deg(e.raan));
+      L.push("  AOP  " + deg(e.aop) + "     TA   " + deg(e.ta));
+      L.push("  AoL  " + deg((e.aop + e.ta) % 360) + "     period " + (e.period / 60).toFixed(2) + " min");
+      var R = c.body === "Moon" ? 1737.4 : 6378.1363;
+      L.push("  apoapsis " + (e.rapo - R).toFixed(1) + " km   periapsis " + (e.rper - R).toFixed(1) + " km (altitude)");
+    }
+    var am = state.mode[tag] || "hold";
+    L.push("Attitude mode: " + am + " (as chosen here)");
+    L.push("Next passes:");
+    var m1 = function (p) { return p.catalog === tag; };
+    L = L.concat(passLines(m1, t));
+  } else {
+    var s = selected.site;
+    L.push((s.body || "Earth") + "  " + s.lat.toFixed(5) + ", " + s.lon.toFixed(5));
+    L.push("Ground " + (s.ground_m || 0).toFixed(0) + " m + " + (s.agl_m || 0).toFixed(0) + " m above ground");
+    if (selected.layer === "stations") {
+      L.push("Beam " + s.fov_deg + " deg full cone, " + s.link);
+      if (s.radios && s.radios.length) s.radios.forEach(function (r) { L.push("  " + (r.name || "radio") + "  " + (r.band || "") + "  down " + (r.down_mhz || "-") + " MHz" + (r.up_mhz ? "  up " + r.up_mhz + " MHz" : "")); });
+      else if (s.freq_mhz) L.push("  " + s.freq_mhz + " MHz");
+      L.push("Next passes:");
+      var m2 = function (p) { return p.station === s.name; }; m2.station = true;
+      L = L.concat(passLines(m2, t));
+    }
+    var key = (s.body || "Earth") + ":" + s.name, tr = F.terrain && (F.terrain[s.name] || F.terrain[key]);
+    if (tr && tr.next_30d) L.push("Sunlight, next 30 days: " + JSON.stringify(tr.next_30d).slice(0, 160));
+  }
+  L.push("");
+  L.push(utc(t));
+  pre.textContent = L.join("\n");
+}
+
+function buildCharts() {
+  var box = document.getElementById("sel-charts"); box.textContent = "";
+  if (!selected || !infoOn || !F) return;
+  var files = [];
+  if (selected.kind === "craft" && F.timelines && F.timelines["craft:" + selected.tag]) files.push(F.timelines["craft:" + selected.tag]);
+  if (selected.kind === "site") {
+    if (F.charts && F.charts[selected.name]) files.push(F.charts[selected.name]);
+    if (F.terrain_charts && F.terrain_charts[selected.name]) files.push(F.terrain_charts[selected.name]);
+    if (F.timelines && F.timelines[selected.name]) files.push(F.timelines[selected.name]);
+  }
+  files.forEach(function (f) { var i = el("img", "chart"); i.src = BASE + f; i.alt = f; box.appendChild(i); });
+}
+
+document.getElementById("assets-head").onclick = function () {
+  assetsOpen = !assetsOpen;
+  document.getElementById("assets-body").style.display = assetsOpen ? "flex" : "none";
+  document.getElementById("assets-toggle").textContent = assetsOpen ? "-" : "+";
+};
+document.querySelectorAll("[data-tab]").forEach(function (t) {
+  t.onclick = function () { tab = t.dataset.tab; document.querySelectorAll("[data-tab]").forEach(function (x) { x.classList.toggle("on", x === t); }); buildList(); };
+});
+document.querySelectorAll("[data-focus]").forEach(function (r) {
+  r.onclick = function () { selected = null; document.getElementById("sel").classList.add("hidden"); document.body.classList.remove("selecting"); send({ cmd: "focus", tag: r.dataset.focus }); buildList(); };
+});
+document.querySelectorAll("[data-grid]").forEach(function (b) {
+  b.onclick = function (e) { e.stopPropagation(); var body = b.dataset.grid; state.grid[body] = !state.grid[body]; b.textContent = state.grid[body] ? "[#]" : "[ ]"; send({ cmd: "grid", body: body }); };
+});
+document.getElementById("atmosphere").onclick = function () {
+  state.atmosphere = !state.atmosphere; document.getElementById("atmosphere-box").textContent = state.atmosphere ? "[x]" : "[ ]"; send({ cmd: "atmosphere" });
+};
+document.getElementById("sel-close").onclick = function () { selected = null; document.getElementById("sel").classList.add("hidden"); document.body.classList.remove("selecting"); buildList(); };
+if (F && F.sample) document.getElementById("source").textContent = " Showing SAMPLE data (two-body orbits, not GMAT).";
+buildList();
+setInterval(refreshInfo, 1000);
+send({ cmd: "hello" });
+</script>
+</body>
+</html>

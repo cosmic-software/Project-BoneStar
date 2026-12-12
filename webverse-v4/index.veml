@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Project BoneStar, for the v4 WebVerse (VEML 4.0). Converted from webverse/index.veml with
+     the veml3to4 converter, then finished by hand. Serve the project with
+     webverse-v4/serve.py and open
+     https://webverse.fivesqd.com/#world-url=https://localhost:8000/webverse-v4/index.veml -->
+<veml version="4.0" xmlns="http://www.fivesqd.com/schemas/veml/4.0"
+      xmlns:hints="http://www.fivesqd.com/schemas/veml/4.0/profiles/client-hints">
+  <metadata>
+    <title>Project BoneStar</title>
+    <!-- The script takes over the view (Camera.SetPosition / SetRotation). -->
+    <capability>view-control</capability>
+    <!-- Order matters: the compatibility layer first, then the fleet data, then the viewer.
+         fleet.js is written by webverse-v4/serve.py from data/fleet.json. -->
+    <script src="Scripts/v4-compat.js"/>
+    <script src="fleet.js"/>
+    <script src="Scripts/orbit.js"/>
+    <script src="Scripts/panels.js"/>
+    <!-- Mouse movement and clicks go to the script instead of the walking controls. -->
+    <input-binding input="look" action="bonestar.look"/>
+    <input-binding input="move" action="bonestar.move"/>
+    <input-binding input="interact" action="bonestar.interact"/>
+    <input-binding input="use" action="bonestar.use"/>
+    <profile>client-hints</profile>
+  </metadata>
+  <environment>
+    <!-- Space is black. -->
+    <background color="#000000"/>
+    <!-- No walking and no gravity: the script flies the camera. -->
+    <navigation modes="none"/>
+    <locomotion gravity="0"/>
+    <!-- The view starts where orbit.js puts it (4 Earth radii out); this is only where the
+         visitor stands until the script runs. -->
+    <entry-point id="default">
+      <position x="0" y="66" z="-246"/>
+    </entry-point>
+    <!-- The sunlight: VEML 4.0 has no light element, so Scripts/v4-compat.js makes the light
+         and orbit.js points it along GMAT's Sun direction. -->
+    <!-- Earth: earth.glb is a unit-radius sphere centred on its own origin. 1 unit = 100 km,
+         so scale = Earth radius 6378.1363 km = 63.781363 units, centred on the world origin. -->
+    <asset tag="Earth" id="5d0c3e7a-8b1f-4c2e-9a6d-3f7b1e2c4a90" src="../models/earth.glb">
+      <transform>
+        <position x="0" y="0" z="0"/>
+        <rotation x="0" y="0" z="0" w="1"/>
+        <scale x="63.781363" y="63.781363" z="63.781363"/>
+      </transform>
+    </asset>
+    <!-- Atmosphere and night side, one model (see webverse/index.veml for how it is built).
+         orbit.js turns it so the night caps face away from GMAT's Sun. -->
+    <asset tag="Atmosphere" id="6f2a9c41-8d3e-4b57-a1c6-0e5d7b3f9a28" src="../models/atmosphere.glb">
+      <transform>
+        <position x="0" y="0" z="0"/>
+        <rotation x="0" y="0" z="0" w="1"/>
+        <scale x="63.781363" y="63.781363" z="63.781363"/>
+      </transform>
+    </asset>
+    <!-- The panels: one HTML page (Assets, info, attitude and the pie menu's actions), which
+         Scripts/panels.js keeps at the right of the view. Its messages arrive as the
+         "bonestar.panel" action. -->
+    <html tag="bonestar-panel" url="panels/panel.html" on-message="bonestar.panel">
+      <transform>
+        <position x="0" y="0" z="0"/>
+      </transform>
+    </html>
+    <!-- Spacecraft, the Moon, places, stations, link lines and labels are made by
+         Scripts/orbit.js from the fleet data. -->
+    <hints:hints>
+      <hints:vr left-pointer="none" stick-motion="false"/>
+    </hints:hints>
+  </environment>
+</veml>
